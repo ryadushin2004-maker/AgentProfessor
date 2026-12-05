@@ -1,0 +1,6 @@
+.env
+.venv/
+db/
+certs/
+__pycache__/
+tests/_db/
