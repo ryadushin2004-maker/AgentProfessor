@@ -46,6 +46,20 @@ ASKS_FOR_ANSWER_RE = re.compile(
     r"сдаюсь|просто (ответь|объясни)|ответь прямо|объясни сам",
     re.IGNORECASE,
 )
+NEW_Q_START_RE = re.compile(
+    r"(?<![\w-])(что|как|какие|какой|какая|какое|каких|зачем|почему|чем|где|когда|сколько|кто|откуда|куда|"
+    r"расскажи|объясни|поясни)(?![\w-])",
+    re.IGNORECASE,
+)
+
+
+def is_new_question(message: str) -> bool:
+    """Студент задаёт новый вопрос (а не отвечает тьютору): вопросительное слово в начале и достаточно длинная реплика."""
+    words = message.split()
+    if len(words) < 4:
+        return False
+    head = " ".join(words[:4])
+    return bool(NEW_Q_START_RE.search(head)) and ("?" in message or NEW_Q_START_RE.match(words[0]) is not None)
 
 
 @lru_cache(maxsize=1)
@@ -77,6 +91,7 @@ def signals(message: str) -> dict:
     return {
         "wants_answer": bool(ASKS_FOR_ANSWER_RE.search(message)),
         "stuck": bool(STUCK_RE.search(message)),
+        "new_question": is_new_question(message) and not ASKS_FOR_ANSWER_RE.search(message),
     }
 
 
@@ -90,6 +105,8 @@ def expected_stage(prev: str | None, sig: dict) -> str:
     """Какой этап ожидается в этой реплике, если студент справился."""
     if sig["wants_answer"]:
         return "confront"  # показ + перенос
+    if sig.get("new_question") and not sig["stuck"]:
+        return "diagnose"  # новый вопрос: цикл начинается заново
     if sig["stuck"] and prev in ("predict", "experience", "confront"):
         return prev  # остаёмся и даём помощь порцией
     return NEXT_STAGE[prev]
@@ -132,7 +149,10 @@ def reveal_key(prev: str | None, sig: dict) -> bool:
     return prev in ("experience", "confront") and not sig["stuck"]
 
 
-_TAG_RE = re.compile(r"\[{1,2}\s*этап\s*:[^\]]*\]{0,2}", re.IGNORECASE)
+_TAG_RE = re.compile(
+    r"\[{1,2}\s*(?:этап|stage|diagnose|predict|experience|confront|reflect|диагностика|предположение|опыт|сверка|рефлексия)\s*:[^\]]*\]{0,2}",
+    re.IGNORECASE,
+)
 _DANGLING_RE = re.compile(r"\[{1,2}[^\]\n]*$")
 
 
@@ -141,7 +161,9 @@ def parse_tag(text: str) -> tuple[str, str | None, str | None]:
     stage = move = None
     for m in _TAG_RE.finditer(text):
         inner = m.group(0)
-        s = re.search(r"этап\s*:\s*([A-Za-zА-Яа-яёЁ]+)", inner, re.IGNORECASE)
+        s = re.search(r"(?:этап|stage)\s*:\s*([A-Za-zА-Яа-яёЁ]+)", inner, re.IGNORECASE) or re.search(
+            r"\[{1,2}\s*([A-Za-zА-Яа-яёЁ]+)\s*:", inner
+        )
         h = re.search(r"ход\s*:\s*([A-Za-z\-]+)", inner, re.IGNORECASE)
         stage = stage or (normalize_stage(s.group(1)) if s else None)
         move = move or (h.group(1).strip().lower() if h else None)

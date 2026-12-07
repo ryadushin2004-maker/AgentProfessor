@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ассистент главы 2</title>
+<title>Ассистент монографии</title>
 <style>
   :root {
     --bg:#f6f5f1; --panel:#ffffff; --ink:#1f2328; --muted:#6b7280; --line:#e4e2db;
@@ -22,6 +22,7 @@
   header h1 { font-size:17px; margin:0; font-weight:650; }
   header .sub { color:var(--muted); font-size:13px; }
   .spacer { flex:1; }
+  select.ghost { max-width:230px; border:1px solid var(--line); border-radius:8px; padding:7px 8px; background:var(--panel); color:var(--ink); font:inherit; font-size:14px; }
   .seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
   .seg button { border:0; background:transparent; color:var(--ink); padding:7px 12px; cursor:pointer; font:inherit; font-size:14px; }
   .seg button.on { background:var(--accent); color:var(--accent-ink); }
@@ -76,13 +77,23 @@
 <body>
 <header>
   <div>
-    <h1>Ассистент главы 2</h1>
-    <div class="sub">«Анатомия университетских Роев ИИ» · конструктивистский тьютор</div>
+    <h1>Ассистент монографии</h1>
+    <div class="sub">«Роевой интеллект и вероятностная педагогика смысла» · конструктивистский тьютор</div>
   </div>
   <div class="spacer"></div>
+  <select id="chapter" class="ghost" title="Где искать ответ" aria-label="Область поиска">
+    <option value="">Вся монография</option>
+    <option value="1">Глава 1. Вероятностная педагогика Налимова</option>
+    <option value="2">Глава 2. Роевой ИИ</option>
+    <option value="3">Глава 3. Руководство для студента</option>
+    <option value="4">Глава 4. Дуэль и эволюция</option>
+    <option value="5">Глава 5. Оценивание и AI-LMS</option>
+    <option value="6">Глава 6. Руководство для преподавателя</option>
+    <option value="7">Глава 7. Панель ректора</option>
+  </select>
   <div class="seg" role="group" aria-label="Режим">
     <button id="m-tutor" class="on" title="Тьютор задаёт наводящие вопросы и помогает прийти к ответу самому">Тьютор</button>
-    <button id="m-direct" title="Прямой ответ по тексту главы">Прямой ответ</button>
+    <button id="m-direct" title="Прямой ответ по тексту монографии">Прямой ответ</button>
   </div>
   <button class="ghost" id="reset" title="Очистить диалог и начать новую тему">Новая тема</button>
 </header>
@@ -99,10 +110,10 @@
 
 <footer>
   <form id="form">
-    <textarea id="input" rows="1" placeholder="Спроси о главе 2 или ответь тьютору…" maxlength="1200"></textarea>
+    <textarea id="input" rows="1" placeholder="Спроси о монографии или ответь тьютору…" maxlength="1200"></textarea>
     <button class="send" id="send" type="submit">Отправить</button>
   </form>
-  <div class="hint" id="hint">Enter — отправить, Shift+Enter — новая строка. Ответы строятся только по тексту главы 2.</div>
+  <div class="hint" id="hint">Enter — отправить, Shift+Enter — новая строка. Ответы строятся только по тексту монографии (область выбери сверху).</div>
 </footer>
 
 <script>
@@ -115,15 +126,20 @@ let history = [];
 let stage = null;
 let taskId = null;
 let busy = false;
+const chapterSel = document.getElementById('chapter');
 let accessCode = '';
 try { accessCode = sessionStorage.getItem('code') || ''; } catch (e) {}
 
-const STARTERS = [
-  'Чем роевой интеллект отличается от монолитной LLM?',
-  'Как работает алгоритм муравьиной колонии в вузе?',
-  'Какие роли агентов есть в Рое?',
-  'Зачем нужен контур Human-in-the-Loop?'
-];
+const STARTERS_BY = {
+  '': ['О чём монография и как связаны её главы?', 'Как формула Байеса описывает изменение понимания студента?', 'Чем роевой интеллект отличается от монолитной LLM?', 'Что такое семантическая дуэль Роев?'],
+  '1': ['Что такое бейесовское подравнивание смыслов?', 'Зачем нужен текст-провокатор?', 'Чем вероятностная дидактика отличается от классической?'],
+  '2': ['Чем роевой интеллект отличается от монолитной LLM?', 'Как работает алгоритм муравьиной колонии в вузе?', 'Какие роли агентов есть в Рое?', 'Зачем нужен контур Human-in-the-Loop?'],
+  '3': ['Что такое эпистемологическое картирование?', 'Чем LoRA отличается от RAG при настройке персонального агента?'],
+  '4': ['Как устроена семантическая дуэль Роев?', 'Что такое фитнес-функция для курса?'],
+  '5': ['Чем семантический граф лучше тестового балла?', 'Что такое неинвазивный трекинг в AI-LMS?'],
+  '6': ['Что значит «архитектор априорных распределений»?', 'Как рассчитывается когнитивная нагрузка гибридной группы?'],
+  '7': ['Что такое ментальный капитал вуза?', 'Что показывает Dashboard ректора?']
+};
 
 function esc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 function md(text){
@@ -146,7 +162,7 @@ function hello(){
   const h = document.createElement('div'); h.className = 'hello';
   h.innerHTML = '<h2>О чём поговорим?</h2><div>В режиме «Тьютор» я не выдаю готовые ответы сразу, а предлагаю предположить, сделать и сверить, чтобы ты сам пришёл к пониманию. Нужна справка — переключись на «Прямой ответ».</div>';
   const c = document.createElement('div'); c.className = 'chips';
-  STARTERS.forEach(s => { const b = document.createElement('button'); b.className='chip'; b.textContent=s; b.onclick=()=>{ input.value=s; send(); }; c.appendChild(b); });
+  (STARTERS_BY[chapterSel.value]||STARTERS_BY['']).forEach(s => { const b = document.createElement('button'); b.className='chip'; b.textContent=s; b.onclick=()=>{ input.value=s; send(); }; c.appendChild(b); });
   h.appendChild(c); chat.appendChild(h);
 }
 function setMode(m){
@@ -157,6 +173,7 @@ function setMode(m){
 }
 document.getElementById('m-tutor').onclick = () => setMode('tutor');
 document.getElementById('m-direct').onclick = () => setMode('direct');
+chapterSel.onchange = () => { history = []; stage = null; taskId = null; markStage(null); hello(); input.focus(); };
 document.getElementById('reset').onclick = () => { history = []; stage = null; taskId = null; markStage(null); hello(); input.focus(); };
 
 const ORDER = ['diagnose','predict','experience','confront','reflect'];
@@ -178,7 +195,7 @@ function methodHtml(d){
 function sourcesHtml(src){
   if(!src || !src.length) return '<details class="src"><summary>Источники: подходящих фрагментов не найдено</summary></details>';
   const items = src.map(s => '<div class="frag"><b>[п. '+s.section+']</b> '+esc(s.title)+' <span>(сходство '+s.score+')</span><br>'+esc(s.text)+'</div>').join('');
-  return '<details class="src"><summary>Источники из главы 2 ('+src.length+')</summary>'+items+'</details>';
+  return '<details class="src"><summary>Источники из монографии ('+src.length+')</summary>'+items+'</details>';
 }
 
 async function send(){
@@ -192,7 +209,7 @@ async function send(){
     const r = await fetch('/api/chat', {
       method:'POST',
       headers:{'Content-Type':'application/json','X-Access-Code':accessCode},
-      body: JSON.stringify({message:text, history:history, mode:mode, stage:stage, task_id:taskId})
+      body: JSON.stringify({message:text, history:history, mode:mode, stage:stage, task_id:taskId, chapter:chapterSel.value||null})
     });
     const data = await r.json().catch(()=>({}));
     if (r.status === 401){

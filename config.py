@@ -27,9 +27,9 @@ def env_float(name: str, default: float) -> float:
 
 
 # --- Данные и векторная база -------------------------------------------------
-CHAPTER_FILE = BASE_DIR / "data" / "glava2.txt"
+CORPUS_FILE = BASE_DIR / "data" / "monografiya.txt"  # вся монография, глава 1–7 (tools/prepare_monograph.py)
 DB_DIR = Path(env("DB_DIR", str(BASE_DIR / "db")))
-COLLECTION = "glava2"
+COLLECTION = "monografiya"
 TASKS_COLLECTION = "tasks"  # задания-опыты (data/tasks.json), ищутся по теме вопроса
 
 # --- Нарезка (как в п. 2.3 монографии: окно ~512 токенов, перекрытие ~64) ----

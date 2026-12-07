@@ -1,4 +1,4 @@
-"""Сервер ИИ-ассистента главы 2 (RAG + GigaChat).
+"""Сервер ИИ-ассистента по монографии (главы 1–7; RAG + GigaChat).
 
 Запуск:  python -m uvicorn server:app --host 127.0.0.1 --port 8000
 Ключ GigaChat хранится только здесь (в .env), в браузер он не попадает.
@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 import config
+import monograph
 import moves
 import prompts
 from embed import get_embedder
@@ -29,7 +30,12 @@ async def lifespan(app: FastAPI):
     if not config.DB_DIR.exists():
         raise RuntimeError("Нет векторной базы. Сначала выполни: python ingest.py")
     db = chromadb.PersistentClient(path=str(config.DB_DIR))
-    state["col"] = db.get_collection(config.COLLECTION)
+    try:
+        state["col"] = db.get_collection(config.COLLECTION)
+    except Exception as e:  # noqa: BLE001  (старая база только с главой 2)
+        raise RuntimeError(
+            "База устарела (в ней только глава 2). Удали папку db и запусти run.bat ещё раз."
+        ) from e
     try:
         state["tasks"] = db.get_collection(config.TASKS_COLLECTION)
     except Exception as e:  # noqa: BLE001  (старая база без заданий)
@@ -41,7 +47,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Ассистент главы 2", lifespan=lifespan)
+app = FastAPI(title="Ассистент монографии", lifespan=lifespan)
 
 
 class Turn(BaseModel):
@@ -55,6 +61,7 @@ class ChatRequest(BaseModel):
     mode: Literal["tutor", "direct"] = "tutor"
     stage: str | None = None  # этап предыдущей реплики тьютора (клиент возвращает его обратно)
     task_id: str | None = None  # задание-опыт, которое сейчас разбирается
+    chapter: str | None = None  # «1»…«7» — искать только в этой главе; None — по всей монографии
 
 
 _hits: dict[str, deque] = defaultdict(deque)
@@ -82,10 +89,11 @@ def embed_query(query: str) -> list[float]:
     return state["embedder"].embed([query])[0]
 
 
-def retrieve(vec: list[float]) -> list[dict]:
+def retrieve(vec: list[float], chapter: str | None = None) -> list[dict]:
     res = state["col"].query(
         query_embeddings=[vec],
         n_results=config.TOP_K,
+        where={"chapter": chapter} if chapter else None,
         include=["documents", "metadatas", "distances"],
     )
     out = []
@@ -99,13 +107,16 @@ def retrieve(vec: list[float]) -> list[dict]:
     return out
 
 
-def pick_task(vec: list[float], keep_id: str | None, prev: str | None) -> dict | None:
+def pick_task(vec: list[float], keep_id: str | None, prev: str | None, chapter: str | None = None) -> dict | None:
     """Задание-опыт: пока идёт цикл (предположение/опыт/сверка), держимся того же; иначе ищем по теме."""
     if keep_id and prev in ("predict", "experience", "confront"):
         kept = moves.task_by_id(keep_id)
         if kept:
             return kept
-    res = state["tasks"].query(query_embeddings=[vec], n_results=1, include=["distances"])
+    if state["tasks"].count() == 0:
+        return None
+    where = {"chapter": chapter} if chapter else None
+    res = state["tasks"].query(query_embeddings=[vec], n_results=1, include=["distances"], where=where)
     if not res["ids"][0]:
         return None
     score = 1.0 - float(res["distances"][0][0])
@@ -119,6 +130,7 @@ async def health():
     return {
         "ok": True,
         "chunks": state["col"].count(),
+        "chapters": {k: v["title"] for k, v in monograph.CHAPTERS.items()},
         "model": config.GIGACHAT_MODEL,
         "embeddings": f"{config.EMBED_BACKEND}:{config.EMBED_MODEL}",
         "access_code_required": bool(config.ACCESS_CODE),
@@ -140,25 +152,29 @@ async def chat(req: ChatRequest, request: Request):
 
     history = req.history[-config.HISTORY_MESSAGES :]
     vec = embed_query(build_query(message, history))
-    sources = retrieve(vec)
+    chapter = monograph.valid_chapter(req.chapter)
+    sources = retrieve(vec, chapter)
     sections = {x["section"] for x in sources}
 
     if req.mode == "direct":
-        messages = [{"role": "system", "content": prompts.SYSTEM_DIRECT}]
+        messages = [{"role": "system", "content": prompts.system_direct(chapter)}]
         messages += [{"role": t.role, "content": t.content} for t in history]
         messages.append({"role": "user", "content": prompts.build_direct_message(message, sources)})
         extra = {}
         temperature = 0.2
     else:
-        prev = moves.normalize_stage(req.stage)
         sig = moves.signals(message)
+        prev = moves.normalize_stage(req.stage)
+        if sig["new_question"]:  # новый вопрос — новый цикл: прежний этап и задание не тянем
+            prev = None
+            req.task_id = None
         expected = moves.expected_stage(prev, sig)
-        task = pick_task(vec, req.task_id, prev)
+        task = pick_task(vec, req.task_id, prev, chapter)
         if task:
             sections.add(task["section"])
         cards = moves.select_moves(prev, expected, sig, sections)
         reveal = bool(task) and moves.reveal_key(prev, sig)
-        messages = [{"role": "system", "content": prompts.SYSTEM_TUTOR}]
+        messages = [{"role": "system", "content": prompts.system_tutor(chapter)}]
         messages += [{"role": t.role, "content": t.content} for t in history]
         messages.append(
             {
@@ -182,7 +198,7 @@ async def chat(req: ChatRequest, request: Request):
             {
                 "n": i,
                 "section": s["section"],
-                "title": re.sub(r"^п\. 2\.\d: ", "", s["title"]),
+                "title": re.sub(r"^п\. \d\.\d: ", "", s["title"]),
                 "score": s["score"],
                 "text": s["text"][:500] + ("…" if len(s["text"]) > 500 else ""),
             }
